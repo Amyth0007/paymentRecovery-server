@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { calculateAttendanceBaseMinor, calculateDailyAmountMinor, calculateOvertimeAmountMinor, calculatePercentageMinor, calculateProRataMinor } from "./payroll-calculations.js";
+import {
+  calculateAttendanceBaseMinor,
+  calculateDailyAmountMinor,
+  calculateOvertimeAmountMinor,
+  calculatePercentageMinor,
+  calculateProRataMinor,
+} from "./payroll-calculations.js";
 
 describe("integer payroll calculations", () => {
   it("rounds daily quantity and rate to the nearest minor unit", () => {

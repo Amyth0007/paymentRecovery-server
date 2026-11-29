@@ -1,3 +1,28 @@
+/**
+ * ============================================================================
+ * PERMISSION REGISTRY  —  the catalogue of fine-grained permissions
+ * ============================================================================
+ *
+ * THREE LEVELS OF ACCESS (coarse -> fine)
+ *   1. Module   e.g. "payments"           (MODULES in organizations/module-registry.ts)
+ *   2. Action   e.g. "payments.reverse"   (ACTION_PERMISSIONS below — enforced by the API)
+ *   3. Screen   e.g. "payments.list"      (SCREENS below — hidden in the client menu only)
+ *
+ * Every action and screen belongs to exactly one module. A user may only hold an
+ * action / screen whose module they were granted.
+ *
+ * WHERE THESE KEYS ARE STORED
+ *   users.actionPermissions / custom_roles.actionPermissions   text[]  ["payments.record", …]
+ *   users.deniedScreens     / custom_roles.deniedScreens       text[]  ["reports.workforce"]
+ *
+ * WHO USES IT
+ *   validators/schemas.ts       z.enum(ACTION_PERMISSION_KEYS / SCREEN_KEYS) for request bodies
+ *   auth-guards.ts              requireActionPermission("payments.reverse") on routes
+ *   user.service.ts, custom-role.service.ts   validation + cleanDeniedScreens()
+ * ============================================================================
+ */
+
+/** Every action permission. `key` is stored in the DB; `name` is the UI label. */
 export const ACTION_PERMISSIONS = [
   { key: "customers.view", module: "customers", name: "View customers" },
   { key: "customers.create", module: "customers", name: "Create customers" },
@@ -27,15 +52,31 @@ export const ACTION_PERMISSIONS = [
   { key: "attendance.manage_policy", module: "attendance", name: "Manage attendance rules" },
   { key: "attendance.manage_locations", module: "attendance", name: "Manage office locations" },
   { key: "attendance.adjust", module: "attendance", name: "Adjust attendance records" },
-  { key: "attendance.guard_punch", module: "attendance", name: "Record employee check-in/out on the guard station" },
-  { key: "attendance.review_corrections", module: "attendance", name: "Review correction requests" },
+  {
+    key: "attendance.guard_punch",
+    module: "attendance",
+    name: "Record employee check-in/out on the guard station",
+  },
+  {
+    key: "attendance.review_corrections",
+    module: "attendance",
+    name: "Review correction requests",
+  },
   { key: "workforce.view", module: "workforce", name: "View employee profiles" },
   { key: "workforce.manage_employees", module: "workforce", name: "Manage employee profiles" },
-  { key: "workforce.manage_departments", module: "workforce", name: "Manage departments and designations" },
+  {
+    key: "workforce.manage_departments",
+    module: "workforce",
+    name: "Manage departments and designations",
+  },
   { key: "workforce.view_shifts", module: "workforce", name: "View work schedules" },
   { key: "workforce.manage_shifts", module: "workforce", name: "Manage shifts and assignments" },
   { key: "payroll.view_compensation", module: "payroll", name: "View compensation setup" },
-  { key: "payroll.manage_compensation", module: "payroll", name: "Manage components and salary structures" },
+  {
+    key: "payroll.manage_compensation",
+    module: "payroll",
+    name: "Manage components and salary structures",
+  },
   { key: "payroll.view_earnings", module: "payroll", name: "View daily earnings" },
   { key: "payroll.manage_earnings", module: "payroll", name: "Create daily earning entries" },
   { key: "payroll.approve_earnings", module: "payroll", name: "Approve daily earnings" },
@@ -56,13 +97,23 @@ export const ACTION_PERMISSIONS = [
   { key: "compliance.manage", module: "compliance", name: "Draft compliance rule versions" },
   { key: "visitors.view", module: "visitors", name: "View visitor registrations" },
   { key: "visitors.register", module: "visitors", name: "Register visitors" },
-  { key: "visitors.manage_forms", module: "visitors", name: "Manage forms and registration passes" },
+  {
+    key: "visitors.manage_forms",
+    module: "visitors",
+    name: "Manage forms and registration passes",
+  },
   { key: "visitors.check_in", module: "visitors", name: "Check visitors in" },
   { key: "visitors.check_out", module: "visitors", name: "Check visitors out" },
 ] as const;
 
+/** Union of all action keys, e.g. "customers.view" | "payments.record" | … */
 export type ActionPermissionKey = (typeof ACTION_PERMISSIONS)[number]["key"];
-export const ACTION_PERMISSION_KEYS = ACTION_PERMISSIONS.map((permission) => permission.key) as [ActionPermissionKey, ...ActionPermissionKey[]];
+
+/** Just the keys, typed as a non-empty tuple so `z.enum(ACTION_PERMISSION_KEYS)` accepts it. */
+export const ACTION_PERMISSION_KEYS = ACTION_PERMISSIONS.map((permission) => permission.key) as [
+  ActionPermissionKey,
+  ...ActionPermissionKey[],
+];
 
 /**
  * Individual screens (menu pages) inside each module. Admins can hide screens a person does not need even
@@ -94,16 +145,33 @@ export const SCREENS = [
   { key: "settings.main", module: "settings", name: "Settings & team" },
 ] as const;
 
+/** Union of all screen keys, e.g. "reports.overview" | "invoices.list" | … */
 export type ScreenKey = (typeof SCREENS)[number]["key"];
 export const SCREEN_KEYS = SCREENS.map((screen) => screen.key) as [ScreenKey, ...ScreenKey[]];
 
 /**
  * Keeps only known screens whose module is granted, and rejects hiding every screen of a granted module
  * (that would grant a module nobody can open – revoke the module instead).
+ *
+ * Steps:
+ *   1. De-duplicate, drop unknown keys and screens of modules NOT granted
+ *   2. For each granted module, throw if ALL of its screens ended up denied
+ *
+ * Examples:
+ *   cleanDeniedScreens(["reports.workforce", "invoices.list", "bogus"], ["reports"])
+ *   // -> ["reports.workforce"]   ("invoices.list": module not granted; "bogus": unknown)
+ *
+ *   cleanDeniedScreens(["customers.list"], ["customers"])
+ *   // throws ScreenPermissionError("customers")  (customers has only that one screen)
  */
-export function cleanDeniedScreens(deniedScreens: readonly string[] | undefined, grantedModules: readonly string[]): ScreenKey[] {
+export function cleanDeniedScreens(
+  deniedScreens: readonly string[] | undefined,
+  grantedModules: readonly string[],
+): ScreenKey[] {
   const granted = new Set(grantedModules);
-  const denied = [...new Set(deniedScreens ?? [])].filter((key): key is ScreenKey => SCREENS.some((screen) => screen.key === key && granted.has(screen.module)));
+  const denied = [...new Set(deniedScreens ?? [])].filter((key): key is ScreenKey =>
+    SCREENS.some((screen) => screen.key === key && granted.has(screen.module)),
+  );
   for (const module of granted) {
     const moduleScreens = SCREENS.filter((screen) => screen.module === module);
     if (moduleScreens.length && moduleScreens.every((screen) => denied.includes(screen.key))) {
@@ -113,6 +181,12 @@ export function cleanDeniedScreens(deniedScreens: readonly string[] | undefined,
   return denied;
 }
 
+/**
+ * Thrown by cleanDeniedScreens. Services convert it to
+ * AppError("VALIDATION_ERROR", message, 422) so the API returns a clean 422.
+ */
 export class ScreenPermissionError extends Error {
-  constructor(readonly module: string) { super(`Keep at least one ${module} screen visible, or remove the ${module} module instead`); }
+  constructor(readonly module: string) {
+    super(`Keep at least one ${module} screen visible, or remove the ${module} module instead`);
+  }
 }

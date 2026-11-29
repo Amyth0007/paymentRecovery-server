@@ -31,11 +31,18 @@ export function createCommitmentRouter(config: AuthConfig) {
   const router = Router();
   const requireAuth = createRequireAuth(config);
 
-  router.use(requireAuth, requirePasswordChanged, requireTenant, requireEnabledModule("commitments"), rejectMismatchedOrganization);
+  router.use(
+    requireAuth,
+    requirePasswordChanged,
+    requireTenant,
+    requireEnabledModule("commitments"),
+    rejectMismatchedOrganization,
+  );
 
   router.get(
     "/",
-    requireRole("org_admin", "sub_admin", "accounts_manager", "employee"), requireActionPermission("commitments.view"),
+    requireRole("org_admin", "sub_admin", "accounts_manager", "employee"),
+    requireActionPermission("commitments.view"),
     asyncHandler(async (req, res) => {
       const query = commitmentListQuerySchema.parse(req.query);
       const result = await listCommitments(req.auth!.organizationId!, query);
@@ -45,7 +52,8 @@ export function createCommitmentRouter(config: AuthConfig) {
 
   router.post(
     "/",
-    requireRole("org_admin", "sub_admin", "accounts_manager", "field_recovery", "employee"), requireActionPermission("commitments.create"),
+    requireRole("org_admin", "sub_admin", "accounts_manager", "field_recovery", "employee"),
+    requireActionPermission("commitments.create"),
     asyncHandler(async (req, res) => {
       const body = createCommitmentSchema.parse(req.body);
       const commitment = await createCommitment(
@@ -60,7 +68,8 @@ export function createCommitmentRouter(config: AuthConfig) {
 
   router.get(
     "/:id",
-    requireRole("org_admin", "sub_admin", "accounts_manager", "employee"), requireActionPermission("commitments.view"),
+    requireRole("org_admin", "sub_admin", "accounts_manager", "employee"),
+    requireActionPermission("commitments.view"),
     asyncHandler(async (req, res) => {
       const id = objectIdSchema.parse(req.params.id);
       sendSuccess(res, await getCommitment(req.auth!.organizationId!, id));
@@ -69,7 +78,8 @@ export function createCommitmentRouter(config: AuthConfig) {
 
   router.post(
     "/:id/cancel",
-    requireRole("org_admin", "sub_admin", "accounts_manager"), requireActionPermission("commitments.cancel"),
+    requireRole("org_admin", "sub_admin", "accounts_manager"),
+    requireActionPermission("commitments.cancel"),
     asyncHandler(async (req, res) => {
       const id = objectIdSchema.parse(req.params.id);
       const body = cancelCommitmentSchema.parse(req.body);
@@ -82,19 +92,14 @@ export function createCommitmentRouter(config: AuthConfig) {
 
   router.post(
     "/:id/evaluate",
-    requireRole("org_admin", "sub_admin", "accounts_manager"), requireActionPermission("commitments.evaluate"),
+    requireRole("org_admin", "sub_admin", "accounts_manager"),
+    requireActionPermission("commitments.evaluate"),
     asyncHandler(async (req, res) => {
       const id = objectIdSchema.parse(req.params.id);
       const body = evaluateCommitmentSchema.parse(req.body);
       sendSuccess(
         res,
-        await evaluateCommitment(
-          req.auth!,
-          req.auth!.organizationId!,
-          id,
-          body,
-          requestMeta(req),
-        ),
+        await evaluateCommitment(req.auth!, req.auth!.organizationId!, id, body, requestMeta(req)),
       );
     }),
   );

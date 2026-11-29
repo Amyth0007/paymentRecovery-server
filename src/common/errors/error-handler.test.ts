@@ -23,9 +23,7 @@ describe("mapError", () => {
     const mapped = mapError(parsed.error);
     expect(mapped.statusCode).toBe(400);
     expect(mapped.code).toBe("VALIDATION_ERROR");
-    expect(mapped.details).toEqual([
-      expect.objectContaining({ path: "name" }),
-    ]);
+    expect(mapped.details).toEqual([expect.objectContaining({ path: "name" })]);
   });
 
   it("hides unexpected failures", () => {

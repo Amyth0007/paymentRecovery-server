@@ -31,5 +31,7 @@ export const commitmentListQuerySchema = z.object({
   status: z.enum(COMMITMENT_STATUSES).optional(),
   fromDate: z.string().regex(dateRegex).optional(),
   toDate: z.string().regex(dateRegex).optional(),
-  sort: z.enum(["promisedDate", "-promisedDate", "createdAt", "-createdAt"]).default("-promisedDate"),
+  sort: z
+    .enum(["promisedDate", "-promisedDate", "createdAt", "-createdAt"])
+    .default("-promisedDate"),
 });

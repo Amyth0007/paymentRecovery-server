@@ -11,15 +11,28 @@ const auth = {
   mustChangePassword: false,
 };
 
-async function runPermission(permission: "customers.archive" | "attendance.adjust", actionPermissions: string[], actor: Record<string, unknown> = auth) {
-  vi.spyOn(userAccess, "effectiveUserAccess").mockResolvedValue({ modules: [], actions: actionPermissions, deniedScreens: [], customRoleName: null });
+async function runPermission(
+  permission: "customers.archive" | "attendance.adjust",
+  actionPermissions: string[],
+  actor: Record<string, unknown> = auth,
+) {
+  vi.spyOn(userAccess, "effectiveUserAccess").mockResolvedValue({
+    modules: [],
+    actions: actionPermissions,
+    deniedScreens: [],
+    customRoleName: null,
+  });
 
   const next = vi.fn();
   await new Promise<void>((resolve) => {
     requireActionPermission(permission)(
       { auth: actor } as unknown as Request,
       {} as Response,
-      (error) => { if (error) next(error); else next(); resolve(); },
+      (error) => {
+        if (error) next(error);
+        else next();
+        resolve();
+      },
     );
   });
   return next.mock.calls[0]?.[0];
@@ -43,7 +56,11 @@ describe("subadmin action permission guard", () => {
       requireActionPermission("attendance.adjust")(
         { auth: { ...auth, role: "org_admin" } } as Request,
         {} as Response,
-        (error) => { if (error) next(error); else next(); resolve(); },
+        (error) => {
+          if (error) next(error);
+          else next();
+          resolve();
+        },
       );
     });
     expect(next).toHaveBeenCalledWith();
@@ -67,8 +84,13 @@ describe("team member action permissions", () => {
 
   it("enforces granted actions like a subadmin once configured", async () => {
     const configured = { ...fieldExecutive, actionScoped: true };
-    expect(await runPermission("customers.archive", ["customers.archive"], configured)).toBeUndefined();
-    expect(await runPermission("customers.archive", ["customers.view"], configured)).toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+    expect(
+      await runPermission("customers.archive", ["customers.archive"], configured),
+    ).toBeUndefined();
+    expect(await runPermission("customers.archive", ["customers.view"], configured)).toMatchObject({
+      code: "FORBIDDEN",
+      statusCode: 403,
+    });
     expect(runRole(configured, "org_admin", "sub_admin")).toBeUndefined();
     expect(runRole(configured, "org_admin")).toMatchObject({ code: "FORBIDDEN" });
   });

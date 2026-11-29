@@ -1,3 +1,29 @@
+/**
+ * ============================================================================
+ * FILES ROUTES  —  image upload and protected download
+ * ============================================================================
+ *
+ * REQUEST FLOW
+ *   app.ts (mounted at /api/v1/files)
+ *     └─► files.routes.ts   auth guards, multer (memory), purpose -> module check
+ *           └─► files.service.ts   Cloudinary or local disk + file_assets row
+ *
+ * GUARDS ON EVERY ROUTE
+ *   requireAuth -> requirePasswordChanged -> requireTenant -> rejectMismatchedOrganization
+ *   (no role list: any org user may upload; access is decided by the file's purpose)
+ *
+ * ENDPOINTS (under /api/v1/files)
+ *   POST /upload           multipart: file=<image>, purpose=<FILE_PURPOSES>
+ *                          -> 201 { id, purpose, originalFilename, mimeType, sizeBytes, createdAt }
+ *   GET  /:id/download     -> the image bytes, a sandboxed inline view, or a 302 to Cloudinary
+ *        ?inline=true      proxy the bytes with Content-Disposition: inline
+ *
+ * TYPICAL USE
+ *   Web app uploads a visit photo  ->  { id: "f1…" }
+ *   then sends that id in another request, e.g. POST /recovery-assignments/:id/visits
+ *   { fileAssetIds: ["f1…"] }; later <img src="/api/v1/files/f1…/download?inline=true">.
+ * ============================================================================
+ */
 import { Router, type RequestHandler } from "express";
 import multer from "multer";
 import { usesActionPermissions, type AuthConfig } from "../../common/auth/auth-context.js";
@@ -18,6 +44,10 @@ import type { ModuleKey } from "../organizations/module-registry.js";
 import type { Purpose } from "./files.service.js";
 import { effectiveUserAccess } from "../users/user-access.service.js";
 
+/**
+ * Which org module must be enabled (and accessible to the user) to upload or
+ * download a file of each purpose. Example: a "visit_evidence" photo needs "recovery".
+ */
 const PURPOSE_MODULE: Partial<Record<Purpose, ModuleKey>> = {
   invoice_document: "invoices",
   acknowledgement_evidence: "invoices",
@@ -29,6 +59,10 @@ const PURPOSE_MODULE: Partial<Record<Purpose, ModuleKey>> = {
   visitor_registration: "visitors",
 };
 
+/**
+ * multer config: keep the file in memory (req.file.buffer), max 10 MB, images only.
+ * The fileFilter also normalises the MIME type (e.g. octet-stream "x.heic" -> "image/heic").
+ */
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -40,26 +74,58 @@ const upload = multer({
       file.mimetype = imageMimeType;
       cb(null, true);
     } else {
-      cb(new AppError("VALIDATION_ERROR", "Only image files are accepted; PDF and other documents are not supported", 400));
+      cb(
+        new AppError(
+          "VALIDATION_ERROR",
+          "Only image files are accepted; PDF and other documents are not supported",
+          400,
+        ),
+      );
     }
   },
 });
 
+/**
+ * Runs multer for a single "file" field and maps the "too large" multer error to
+ * our envelope: 413 VALIDATION_ERROR "Image must be 10 MB or smaller".
+ */
 const uploadSingleImage: RequestHandler = (req, res, next) => {
   upload.single("file")(req, res, (error: unknown) => {
     if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
-      return next(new AppError("VALIDATION_ERROR", `Image must be ${Math.round(MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB or smaller`, 413));
+      return next(
+        new AppError(
+          "VALIDATION_ERROR",
+          `Image must be ${Math.round(MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB or smaller`,
+          413,
+        ),
+      );
     }
     next(error);
   });
 };
 
+/** Builds the /api/v1/files router. */
 export function createFilesRouter(config: AuthConfig) {
   const router = Router();
   const requireAuth = createRequireAuth(config);
 
   router.use(requireAuth, requirePasswordChanged, requireTenant, rejectMismatchedOrganization);
 
+  /**
+   * POST /api/v1/files/upload   (multipart/form-data)
+   *   file=@shop.jpg  purpose=visit_evidence
+   *
+   * STEPS
+   *   1. multer reads + filters the image into memory.
+   *   2. Require a file; Zod-validate `purpose`.
+   *   3. The module behind the purpose must be enabled for the org/user (403 otherwise).
+   *   4. saveUploadedFile -> Cloudinary or disk, file_assets row, audit log.
+   *
+   * Response 201: { success: true, data: { id: "f1…", purpose: "visit_evidence",
+   *   originalFilename: "shop.jpg", mimeType: "image/jpeg", sizeBytes: 245760, createdAt: "…" } }
+   * Errors: 400 VALIDATION_ERROR (no file / not an image / bad purpose), 413 too large,
+   *         502 UPLOAD_FAILED (Cloudinary).
+   */
   router.post(
     "/upload",
     uploadSingleImage,
@@ -69,7 +135,8 @@ export function createFilesRouter(config: AuthConfig) {
       }
       const parsed = uploadParamsSchema.parse(req.body);
       const requiredModule = PURPOSE_MODULE[parsed.purpose];
-      if (requiredModule) await assertModuleAccess(req.auth!.organizationId!, requiredModule, req.auth);
+      if (requiredModule)
+        await assertModuleAccess(req.auth!.organizationId!, requiredModule, req.auth);
       const result = await saveUploadedFile(
         req.auth!,
         req.auth!.organizationId!,
@@ -81,6 +148,21 @@ export function createFilesRouter(config: AuthConfig) {
     }),
   );
 
+  /**
+   * GET /api/v1/files/:id/download[?inline=true]
+   *
+   * STEPS
+   *   1. Load the file row of the caller's org (404 otherwise).
+   *   2. Check the module behind its purpose is accessible.
+   *   3. Attendance photos are private: only the uploader, an org_admin, or a user
+   *      with attendance.view_all / adjust / review_corrections may see them (403).
+   *   4. Send the content in one of three ways:
+   *        a. attendance photo   -> always proxied inline, short cache (60 s)
+   *        b. ?inline=true       -> proxied inline inside a CSP sandbox (safe for <img>/<iframe>)
+   *        c. default            -> 302 to Cloudinary, or stream the local file
+   *
+   * Example: GET /api/v1/files/f1…/download -> 302 Location: https://res.cloudinary.com/…/shop.jpg
+   */
   router.get(
     "/:id/download",
     asyncHandler(async (req, res) => {
@@ -88,39 +170,73 @@ export function createFilesRouter(config: AuthConfig) {
         req.auth!.organizationId!,
         req.params.id as string,
       );
-      const attendanceFile = fileAsset.purpose === "attendance_photo" || fileAsset.purpose === "attendance_correction";
+      // Attendance photos (selfies at clock-in) get the strict per-person check below.
+      const attendanceFile =
+        fileAsset.purpose === "attendance_photo" || fileAsset.purpose === "attendance_correction";
       const requiredModule = PURPOSE_MODULE[fileAsset.purpose];
-      if (requiredModule) await assertModuleAccess(req.auth!.organizationId!, requiredModule, req.auth);
-      if (attendanceFile && fileAsset.uploadedBy?.toString() !== req.auth!.userId && req.auth!.role !== "org_admin") {
-        const access = usesActionPermissions(req.auth!) ? await effectiveUserAccess(req.auth!.userId) : null;
-        const canReviewEvidence = access?.actions.some((permission) => ["attendance.view_all", "attendance.adjust", "attendance.review_corrections"].includes(permission)) ?? false;
-        if (!canReviewEvidence) throw new AppError("FORBIDDEN", "Attendance photos are only available to the employee and authorized attendance reviewers", 403);
+      if (requiredModule)
+        await assertModuleAccess(req.auth!.organizationId!, requiredModule, req.auth);
+      if (
+        attendanceFile &&
+        fileAsset.uploadedBy?.toString() !== req.auth!.userId &&
+        req.auth!.role !== "org_admin"
+      ) {
+        const access = usesActionPermissions(req.auth!)
+          ? await effectiveUserAccess(req.auth!.userId)
+          : null;
+        const canReviewEvidence =
+          access?.actions.some((permission) =>
+            ["attendance.view_all", "attendance.adjust", "attendance.review_corrections"].includes(
+              permission,
+            ),
+          ) ?? false;
+        if (!canReviewEvidence)
+          throw new AppError(
+            "FORBIDDEN",
+            "Attendance photos are only available to the employee and authorized attendance reviewers",
+            403,
+          );
       }
+      // (a) Attendance photo: proxy the bytes so the Cloudinary URL is never exposed.
       if (attendanceFile) {
         res.setHeader("Content-Disposition", "inline");
         res.setHeader("Cache-Control", "private, max-age=60");
         res.setHeader("X-Content-Type-Options", "nosniff");
         if (fileAsset.storageUrl) {
           const upstream = await fetch(fileAsset.storageUrl);
-          if (!upstream.ok) throw new AppError("FILE_CONTENT_UNAVAILABLE", "Attendance photo could not be loaded", 502);
+          if (!upstream.ok)
+            throw new AppError(
+              "FILE_CONTENT_UNAVAILABLE",
+              "Attendance photo could not be loaded",
+              502,
+            );
           res.setHeader("Content-Type", fileAsset.mimeType);
           res.send(Buffer.from(await upstream.arrayBuffer()));
           return;
         }
-        if (!absolutePath) throw new AppError("NOT_FOUND", "Attendance photo content was not found", 404);
+        if (!absolutePath)
+          throw new AppError("NOT_FOUND", "Attendance photo content was not found", 404);
         res.setHeader("Content-Type", fileAsset.mimeType);
         res.sendFile(absolutePath);
         return;
       }
+      // (b) Inline preview: proxied; the CSP sandbox stops any script in the content running.
       if (req.query.inline === "true") {
         res.setHeader("Content-Disposition", "inline");
         res.setHeader("Cache-Control", "private, max-age=300");
         res.setHeader("X-Content-Type-Options", "nosniff");
-        res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+        res.setHeader(
+          "Content-Security-Policy",
+          "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+        );
         if (fileAsset.storageUrl) {
           const upstream = await fetch(fileAsset.storageUrl);
           if (!upstream.ok) {
-            throw new AppError("FILE_CONTENT_UNAVAILABLE", `Cloudinary returned ${upstream.status} for this file`, 502);
+            throw new AppError(
+              "FILE_CONTENT_UNAVAILABLE",
+              `Cloudinary returned ${upstream.status} for this file`,
+              502,
+            );
           }
           res.setHeader("Content-Type", upstream.headers.get("content-type") || fileAsset.mimeType);
           res.send(Buffer.from(await upstream.arrayBuffer()));
@@ -131,6 +247,7 @@ export function createFilesRouter(config: AuthConfig) {
         res.sendFile(absolutePath);
         return;
       }
+      // (c) Default: let the browser fetch from Cloudinary directly, or stream from disk.
       if (fileAsset.storageUrl) {
         res.redirect(fileAsset.storageUrl);
         return;
@@ -138,7 +255,10 @@ export function createFilesRouter(config: AuthConfig) {
       if (!absolutePath) throw new AppError("NOT_FOUND", "File content was not found", 404);
       res.setHeader("Content-Type", fileAsset.mimeType);
       res.setHeader("X-Content-Type-Options", "nosniff");
-      res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+      res.setHeader(
+        "Content-Security-Policy",
+        "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+      );
       res.setHeader(
         "Content-Disposition",
         `inline; filename="${encodeURIComponent(fileAsset.originalFilename)}"`,

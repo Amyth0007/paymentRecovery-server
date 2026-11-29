@@ -25,7 +25,12 @@ type ListQuery = z.infer<typeof commitmentListQuerySchema>;
 type CommitmentRow = typeof commitments.$inferSelect;
 
 type PopulatedCustomer = { id: string; displayName: string; companyName: string };
-type PopulatedInvoice = { id: string; invoiceNumber: string; amountMinor: number; outstandingMinor: number };
+type PopulatedInvoice = {
+  id: string;
+  invoiceNumber: string;
+  amountMinor: number;
+  outstandingMinor: number;
+};
 
 /**
  * Builds the commitment DTO. Pass `populated.invoices` (a Map by id) to reproduce the old populated
@@ -120,7 +125,11 @@ export async function createCommitment(
       )
       .limit(1);
     if (!assignment) {
-      throw new AppError("FORBIDDEN", "Commitments can only be recorded for your assigned recovery work", 403);
+      throw new AppError(
+        "FORBIDDEN",
+        "Commitments can only be recorded for your assigned recovery work",
+        403,
+      );
     }
     if (input.sourceVisitId) {
       const visit = await db
@@ -136,7 +145,11 @@ export async function createCommitment(
         )
         .limit(1);
       if (!visit.length) {
-        throw new AppError("FORBIDDEN", "The selected visit does not belong to your assigned work", 403);
+        throw new AppError(
+          "FORBIDDEN",
+          "The selected visit does not belong to your assigned work",
+          403,
+        );
       }
     }
   }
@@ -252,7 +265,10 @@ export async function evaluateCommitment(
 ) {
   const commitment = await findCommitment(organizationId, commitmentId);
 
-  const before = { status: commitment.status, fulfilledAmountMinor: commitment.fulfilledAmountMinor };
+  const before = {
+    status: commitment.status,
+    fulfilledAmountMinor: commitment.fulfilledAmountMinor,
+  };
   const [updated] = await db
     .update(commitments)
     .set({
@@ -289,9 +305,10 @@ export async function listCommitments(organizationId: string, query: ListQuery) 
   if (query.toDate) conditions.push(lte(commitments.promisedDate, query.toDate));
 
   const descending = query.sort.startsWith("-");
-  const sortColumn = (descending ? query.sort.slice(1) : query.sort) === "promisedDate"
-    ? commitments.promisedDate
-    : commitments.createdAt;
+  const sortColumn =
+    (descending ? query.sort.slice(1) : query.sort) === "promisedDate"
+      ? commitments.promisedDate
+      : commitments.createdAt;
 
   const where = and(...conditions);
   const skip = (query.page - 1) * query.limit;
@@ -299,7 +316,11 @@ export async function listCommitments(organizationId: string, query: ListQuery) 
     db
       .select({
         commitment: commitments,
-        customer: { id: customers.id, displayName: customers.displayName, companyName: customers.companyName },
+        customer: {
+          id: customers.id,
+          displayName: customers.displayName,
+          companyName: customers.companyName,
+        },
       })
       .from(commitments)
       .leftJoin(customers, eq(customers.id, commitments.customerId))
@@ -324,7 +345,11 @@ export async function getCommitment(organizationId: string, commitmentId: string
   const [row] = await db
     .select({
       commitment: commitments,
-      customer: { id: customers.id, displayName: customers.displayName, companyName: customers.companyName },
+      customer: {
+        id: customers.id,
+        displayName: customers.displayName,
+        companyName: customers.companyName,
+      },
     })
     .from(commitments)
     .leftJoin(customers, eq(customers.id, commitments.customerId))

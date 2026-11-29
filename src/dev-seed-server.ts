@@ -39,9 +39,17 @@ await ensureSuperAdmin({
 });
 
 // Seed default demo Organization & Org Admin if not present
-const [superAdmin] = await db.select({ id: users.id }).from(users).where(eq(users.email, (env.SUPER_ADMIN_EMAIL || "admin@example.com").toLowerCase())).limit(1);
+const [superAdmin] = await db
+  .select({ id: users.id })
+  .from(users)
+  .where(eq(users.email, (env.SUPER_ADMIN_EMAIL || "admin@example.com").toLowerCase()))
+  .limit(1);
 if (superAdmin) {
-  const [existingOrg] = await db.select({ id: users.id }).from(users).where(eq(users.email, "demo@example.com")).limit(1);
+  const [existingOrg] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.email, "demo@example.com"))
+    .limit(1);
   if (!existingOrg) {
     try {
       await createOrganization(
@@ -81,7 +89,9 @@ const server = app.listen(env.PORT, () => {
   console.log(`📡 API listening at http://localhost:${env.PORT}`);
   console.log("🔑 Demo Credentials:");
   console.log("   - Org Admin: demo@example.com / password123");
-  console.log(`   - Super Admin: ${env.SUPER_ADMIN_EMAIL || "admin@example.com"} / ${env.SUPER_ADMIN_PASSWORD || "change-me-now"}`);
+  console.log(
+    `   - Super Admin: ${env.SUPER_ADMIN_EMAIL || "admin@example.com"} / ${env.SUPER_ADMIN_PASSWORD || "change-me-now"}`,
+  );
   console.log("=======================================================\n");
 });
 

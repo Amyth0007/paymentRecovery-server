@@ -5,7 +5,12 @@ import type { AuthContext } from "../../common/auth/auth-context.js";
 import { AppError } from "../../common/errors/app-error.js";
 import { escapeLike } from "../../common/utils/db.js";
 import { db } from "../../database/connection.js";
-import { customers, EMPTY_ADDRESS, type Address, type CustomerContact } from "../../database/schema.js";
+import {
+  customers,
+  EMPTY_ADDRESS,
+  type Address,
+  type CustomerContact,
+} from "../../database/schema.js";
 import { recordAudit, type RequestMeta } from "../audit-logs/audit.service.js";
 import type {
   createCustomerSchema,
@@ -44,7 +49,8 @@ function normalizeAddress(input: AddressInput | undefined): Address {
 /** Mirrors the old contact subdocuments; every contact keeps an `_id` like the Mongo subdocuments did. */
 function normalizeContacts(input: ContactInput[] | undefined): CustomerContact[] {
   return (input ?? []).map((contact) => {
-    const existingId = (contact as { _id?: unknown; id?: unknown })._id ?? (contact as { id?: unknown }).id;
+    const existingId =
+      (contact as { _id?: unknown; id?: unknown })._id ?? (contact as { id?: unknown }).id;
     return {
       _id: typeof existingId === "string" && existingId ? existingId : randomUUID(),
       name: contact.name.trim(),
@@ -204,8 +210,10 @@ export async function updateCustomer(
   if (input.email !== undefined) changes.email = input.email.trim().toLowerCase();
   if (input.phone !== undefined) changes.phone = input.phone.trim();
   if (input.contacts !== undefined) changes.contacts = normalizeContacts(input.contacts);
-  if (input.billingAddress !== undefined) changes.billingAddress = normalizeAddress(input.billingAddress);
-  if (input.businessAddress !== undefined) changes.businessAddress = normalizeAddress(input.businessAddress);
+  if (input.billingAddress !== undefined)
+    changes.billingAddress = normalizeAddress(input.billingAddress);
+  if (input.businessAddress !== undefined)
+    changes.businessAddress = normalizeAddress(input.businessAddress);
   if (input.defaultCreditDays !== undefined) changes.defaultCreditDays = input.defaultCreditDays;
   if (input.creditLimitMinor !== undefined) changes.creditLimitMinor = input.creditLimitMinor;
   if (input.notes !== undefined) changes.notes = input.notes.trim();

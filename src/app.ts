@@ -1,3 +1,25 @@
+/**
+ * ============================================================================
+ * EXPRESS APP FACTORY  —  every HTTP request passes through this file
+ * ============================================================================
+ *
+ * RESPONSIBILITY
+ *   Builds the Express app: global middleware (security headers, CORS, cookies,
+ *   JSON body, request logging), then mounts one router per feature module
+ *   under /api/v1, then the 404 and error handlers. It does NOT listen on a
+ *   port (server.ts does) so tests can drive it with supertest.
+ *
+ * WHERE IT SITS
+ *   server.ts ──► createApp() ──► app.use("/api/v1/<module>", <module>.routes.ts)
+ *                                    └─► guards ─► zod schema ─► <module>.service.ts ─► PostgreSQL
+ *
+ * ORDER OF MIDDLEWARE (top to bottom = order a request sees them)
+ *   helmet ─► cors ─► cookieParser ─► express.json ─► pino-http (X-Request-Id)
+ *     ─► /api/v1/* routers ─► notFoundHandler (404) ─► error handler
+ *
+ * See docs/ARCHITECTURE.md for the full API map and request lifecycle.
+ * ============================================================================
+ */
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
@@ -34,17 +56,49 @@ import { createCompliancePlatformRouter } from "./modules/workforce/compliance-p
 import "./types/express.js";
 import { createVisitorRouter } from "./modules/visitors/visitor.routes.js";
 
+/**
+ * Things the app needs from the outside world. Injected (instead of imported) so
+ * tests can pass a fake logger / fake DB status.
+ *
+ * Example:
+ *   {
+ *     logger,
+ *     isDatabaseConnected: () => true,
+ *     authConfig: { accessSecret: "…32+ chars…", accessTtlSeconds: 900, refreshTtlDays: 14,
+ *                   cookieSecure: false, loginRateLimitMax: 10 },
+ *   }
+ */
 export type AppDependencies = {
   logger: Logger;
   isDatabaseConnected: () => boolean;
   authConfig: AuthConfig;
 };
 
+/**
+ * Creates the configured Express app (not yet listening).
+ *
+ * Steps:
+ *   1. Global middleware: security headers, CORS, cookies, JSON body (max 1 MB), request logs.
+ *   2. Mount every module router under /api/v1/<name>.
+ *   3. 404 handler for unknown routes, then the central error handler.
+ *
+ * Example:
+ *   const app = createApp({ logger, isDatabaseConnected, authConfig });
+ *   app.listen(4000);
+ *   // GET /api/v1/health  ->  200 { "success": true, "data": { "status": "ok", "database": "connected" } }
+ *   // GET /api/v1/nope    ->  404 { "success": false, "error": { "code": "NOT_FOUND", "message": "Route not found" } }
+ */
 export function createApp(dependencies: AppDependencies) {
   const app = express();
 
+  /* ---------------------------- Global middleware ---------------------------- */
+
+  // Don't advertise "Express" in response headers.
   app.disable("x-powered-by");
   app.use(helmet());
+
+  // `origin: true` reflects the caller's Origin and `credentials: true` lets the
+  // browser send the httpOnly refresh cookie on /api/v1/auth/refresh.
   app.use(
     cors({
       origin: true,
@@ -53,8 +107,14 @@ export function createApp(dependencies: AppDependencies) {
       exposedHeaders: ["X-Request-Id"],
     }),
   );
+  // Fills req.cookies (used for the "refresh_token" cookie).
   app.use(cookieParser());
+  // Fills req.body from JSON. Example body: { "email": "a@b.com", "password": "secret123" }
   app.use(express.json({ limit: "1mb" }));
+
+  // One JSON log line per request. Each request gets an id (reused from an
+  // X-Request-Id header already set on the response, otherwise a new UUID)
+  // which is echoed back in the X-Request-Id response header for tracing.
   app.use(
     pinoHttp({
       logger: dependencies.logger,
@@ -69,6 +129,10 @@ export function createApp(dependencies: AppDependencies) {
       },
     }),
   );
+
+  /* ------------------------------ Module routers ------------------------------ */
+  // Each router applies its own guard chain (see common/middleware/auth-guards.ts).
+  // Public (no login): /health, /auth/login|refresh|logout, /gmail/oauth/callback, /visitors/public/*.
 
   app.use("/api/v1/health", createHealthRouter(dependencies.isDatabaseConnected));
   app.use("/api/v1/auth", createAuthRouter(dependencies.authConfig));
@@ -94,7 +158,11 @@ export function createApp(dependencies: AppDependencies) {
   app.use("/api/v1/workforce-reports", createWorkforceReportsRouter(dependencies.authConfig));
   app.use("/api/v1/compliance", createComplianceRouter(dependencies.authConfig));
   app.use("/api/v1/platform/compliance", createCompliancePlatformRouter(dependencies.authConfig));
+  /* ------------------------- Fallbacks (must be last) ------------------------- */
+
+  // No router matched -> 404 NOT_FOUND envelope.
   app.use(notFoundHandler);
+  // Any thrown error (AppError, ZodError, unknown) -> { success: false, error: {...} }.
   app.use(createErrorHandler(dependencies.logger));
 
   return app;

@@ -3,13 +3,21 @@ import { googleErrorMessage } from "./gmail.service.js";
 
 describe("googleErrorMessage", () => {
   it("extracts Gmail API's nested error message", () => {
-    expect(googleErrorMessage({ error: { code: 400, message: "Invalid To header", status: "INVALID_ARGUMENT" } }, 400))
-      .toBe("Invalid To header");
+    expect(
+      googleErrorMessage(
+        { error: { code: 400, message: "Invalid To header", status: "INVALID_ARGUMENT" } },
+        400,
+      ),
+    ).toBe("Invalid To header");
   });
 
   it("handles OAuth errors that use string fields", () => {
-    expect(googleErrorMessage({ error: "invalid_grant", error_description: "Token has been revoked" }, 400))
-      .toBe("Token has been revoked");
+    expect(
+      googleErrorMessage(
+        { error: "invalid_grant", error_description: "Token has been revoked" },
+        400,
+      ),
+    ).toBe("Token has been revoked");
   });
 
   it("falls back to an HTTP status for unknown response shapes", () => {

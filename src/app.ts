@@ -25,6 +25,7 @@ import cors from "cors";
 import express from "express";
 import helmet from "helmet";
 import { randomUUID } from "node:crypto";
+import type { IncomingMessage } from "node:http";
 import { pinoHttp } from "pino-http";
 import type { AuthConfig } from "./common/auth/auth-context.js";
 import { createErrorHandler } from "./common/errors/error-handler.js";
@@ -68,6 +69,19 @@ import { createVisitorRouter } from "./modules/visitors/visitor.routes.js";
  *                   cookieSecure: false, loginRateLimitMax: 10 },
  *   }
  */
+/** Health-check paths: logged only when they fail. Example: "/", "/api/v1/health" */
+const QUIET_PATHS = new Set(["/", "/api/v1/health", "/api/v1/health/"]);
+
+/**
+ * Path without query string, e.g. "/api/v1/payments?page=2" -> "/api/v1/payments".
+ * Uses originalUrl because Express shortens req.url inside mounted routers.
+ */
+function requestPath(req: IncomingMessage): string {
+  const url = (req as IncomingMessage & { originalUrl?: string }).originalUrl ?? req.url ?? "/";
+  const queryStart = url.indexOf("?");
+  return queryStart === -1 ? url : url.slice(0, queryStart);
+}
+
 export type AppDependencies = {
   logger: Logger;
   isDatabaseConnected: () => boolean;
@@ -127,8 +141,41 @@ export function createApp(dependencies: AppDependencies) {
         res.setHeader("X-Request-Id", requestId);
         return requestId;
       },
+
+      // One short line per request instead of every header:
+      //   {"level":"info","time":"…","reqId":"b3cc…","msg":"GET /api/v1/payments 200 12ms"}
+      serializers: {
+        req: () => undefined,
+        res: () => undefined,
+      },
+      customProps: (req) => ({ reqId: req.id }),
+      customSuccessMessage: (req, res, responseTime) =>
+        `${req.method} ${requestPath(req)} ${res.statusCode} ${Math.round(responseTime)}ms`,
+      customErrorMessage: (req, res, error) =>
+        `${req.method} ${requestPath(req)} ${res.statusCode} ${error.message}`,
+
+      // info for normal requests, warn for 4xx, error for 5xx.
+      // Health checks (Render probe on "/", keep-alive ping) are not logged unless they fail.
+      customLogLevel: (req, res, error) => {
+        if (error || res.statusCode >= 500) {
+          return "error";
+        }
+        if (QUIET_PATHS.has(requestPath(req)) && res.statusCode < 400) {
+          return "silent";
+        }
+        if (res.statusCode >= 400) {
+          return "warn";
+        }
+        return "info";
+      },
     }),
   );
+
+  /* ------------------------------ Root probe ------------------------------ */
+  // Render / uptime checkers call "GET /". Answer 200 instead of a 404 log line.
+  app.get("/", (_req, res) => {
+    res.json({ status: "ok" });
+  });
 
   /* ------------------------------ Module routers ------------------------------ */
   // Each router applies its own guard chain (see common/middleware/auth-guards.ts).

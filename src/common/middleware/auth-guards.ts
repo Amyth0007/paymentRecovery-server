@@ -25,7 +25,10 @@ import {
   type AuthConfig,
   type Role,
 } from "../auth/auth-context.js";
-import type { ActionPermissionKey } from "../../modules/users/permission-registry.js";
+import {
+  ACTIONS_NOT_IMPLYING_VIEW,
+  type ActionPermissionKey,
+} from "../../modules/users/permission-registry.js";
 import { readAccessToken } from "../auth/tokens.js";
 import { asyncHandler } from "./async-handler.js";
 import { eq } from "drizzle-orm";
@@ -204,7 +207,8 @@ export function requireActionPermission(permission: ActionPermissionKey): Reques
  *   1. org_admin / super_admin: always pass.
  *   2. Users on role defaults (not action-scoped): pass — requireRole already decided.
  *   3. Otherwise load their effective grants (direct grants or custom role) and check.
- *      A "<module>.view" permission is also satisfied by any other "<module>.*" grant.
+ *      A "<module>.view" permission is also satisfied by any other "<module>.*" grant, except the
+ *      narrow duties in ACTIONS_NOT_IMPLYING_VIEW (e.g. leave.request does not reveal everyone's leave).
  *
  * Example:
  *   requireActionPermission("customers.archive")
@@ -235,7 +239,10 @@ export function requireAnyActionPermission(...permissions: ActionPermissionKey[]
         permission.endsWith(".view") &&
         Boolean(
           access?.actions.some(
-            (grant) => grant.startsWith(`${permission.slice(0, -5)}.`) && grant !== permission,
+            (grant) =>
+              grant.startsWith(`${permission.slice(0, -5)}.`) &&
+              grant !== permission &&
+              !ACTIONS_NOT_IMPLYING_VIEW.has(grant),
           ),
         ),
     );

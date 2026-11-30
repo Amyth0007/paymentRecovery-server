@@ -8,7 +8,9 @@
  *          -> payroll-calculations.calculateOvertimeAmountMinor -> PostgreSQL
  *
  * GUARDS (all routes): logged in, password changed, tenant, "overtime" module
- * enabled, org id matches token, role org_admin | sub_admin (+ action permission).
+ * enabled for the organization, org id matches token.
+ *   /mine routes      self-service for EVERY staff role (own records only, no grant needed)
+ *   everything else   per-user overtime grant + role org_admin | sub_admin (+ action permission)
  *
  * OVERTIME FLOW
  *   1. Admin defines a policy (multiplier e.g. 1.5x, or fixed hourly rate; min
@@ -20,6 +22,8 @@
  *   4. Approved entries inside a payroll period are added as earnings when that run is created.
  *
  * ENDPOINTS                                    PERMISSION
+ *   GET    /mine                               self-service -> { linked, policies (active), entries (own) }
+ *   POST   /mine                               self-service (201) – request overtime for yourself
  *   GET    /?section=policies|entries          overtime.view  (else "all")
  *   POST   /policies                           overtime.manage_policy (201)
  *   PATCH  /policies/:id                       overtime.manage_policy
@@ -39,15 +43,20 @@ import {
   requireRole,
   requireTenant,
 } from "../../common/middleware/auth-guards.js";
-import { requireEnabledModule } from "../../common/middleware/module-guards.js";
+import {
+  requireEnabledModule,
+  requireSelfServiceModule,
+} from "../../common/middleware/module-guards.js";
 import { sendSuccess } from "../../common/utils/api-response.js";
 import { objectIdSchema } from "../../common/validators/schemas.js";
 import { requestMeta } from "../audit-logs/audit.service.js";
 import {
   createOvertimeEntry,
   createOvertimePolicy,
+  createOwnOvertimeEntry,
   deleteOvertimePolicy,
   listOvertime,
+  listOwnOvertime,
   reviewOvertime,
   updateOvertimePolicy,
 } from "./workforce.service.js";
@@ -55,6 +64,7 @@ import {
   dailyEarningReviewSchema,
   overtimeCreateSchema,
   overtimePolicySchema,
+  ownOvertimeCreateSchema,
 } from "./workforce.schemas.js";
 
 export function createOvertimeRouter(config: AuthConfig) {
@@ -63,10 +73,42 @@ export function createOvertimeRouter(config: AuthConfig) {
     createRequireAuth(config),
     requirePasswordChanged,
     requireTenant,
-    requireEnabledModule("overtime"),
+    requireSelfServiceModule("overtime"),
     rejectMismatchedOrganization,
-    requireRole("org_admin", "sub_admin"),
   );
+
+  /* ---------------- Self-service (any staff member, own records only) ---------------- */
+
+  /** GET /mine -> { linked: boolean, policies: active policies, entries: the caller's own entries } */
+  router.get(
+    "/mine",
+    asyncHandler(async (req, res) =>
+      sendSuccess(res, await listOwnOvertime(req.auth!, req.auth!.organizationId!)),
+    ),
+  );
+  /**
+   * POST /mine  body { workDate, policyId, actualMinutes, reason } -> (201) pending entry for the caller.
+   * Any employeeId in the body is ignored: the entry is always for the caller's own profile.
+   */
+  router.post(
+    "/mine",
+    asyncHandler(async (req, res) =>
+      sendSuccess(
+        res,
+        await createOwnOvertimeEntry(
+          req.auth!,
+          req.auth!.organizationId!,
+          ownOvertimeCreateSchema.parse(req.body),
+          requestMeta(req),
+        ),
+        undefined,
+        201,
+      ),
+    ),
+  );
+
+  /* ---------------- Management (others' records, policies, approvals) ---------------- */
+  router.use(requireEnabledModule("overtime"), requireRole("org_admin", "sub_admin"));
   /**
    * GET /?section=policies|entries -> { policies: [...], entries: [...] } (entries scoped to the
    * actor's employees; `section` skips the list the screen does not need)

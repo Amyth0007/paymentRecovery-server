@@ -7,10 +7,14 @@
  *   app.ts -> self-payroll.routes.ts -> workforce.service.listOwnPayrollRuns -> PostgreSQL
  *
  * GUARDS (all routes): logged in, password changed, tenant user, "payroll"
- * module enabled for the org, org id matches the token, role = employee.
+ * module enabled for the ORGANIZATION, org id matches the token.
+ * Any staff role may open it (employee, field executive, accounts manager, guard,
+ * sub admin, org admin): a payslip belongs to the person, not to a permission.
+ * No per-user payroll grant is needed – the service only ever returns the
+ * caller's own payslips (via the employee profile linked to their login).
  *
  * ENDPOINTS
- *   GET /api/v1/my-payroll   employee   -> the caller's OWN payslips, only from runs
+ *   GET /api/v1/my-payroll   any staff  -> the caller's OWN payslips, only from runs
  *                                         that are finalized / partially_paid / paid
  *                                         (drafts are never visible to employees).
  * ============================================================================
@@ -22,10 +26,9 @@ import {
   createRequireAuth,
   rejectMismatchedOrganization,
   requirePasswordChanged,
-  requireRole,
   requireTenant,
 } from "../../common/middleware/auth-guards.js";
-import { requireEnabledModule } from "../../common/middleware/module-guards.js";
+import { requireSelfServiceModule } from "../../common/middleware/module-guards.js";
 import { sendSuccess } from "../../common/utils/api-response.js";
 import { listOwnPayrollRuns } from "./workforce.service.js";
 
@@ -35,9 +38,8 @@ export function createSelfPayrollRouter(config: AuthConfig) {
     createRequireAuth(config),
     requirePasswordChanged,
     requireTenant,
-    requireEnabledModule("payroll"),
+    requireSelfServiceModule("payroll"),
     rejectMismatchedOrganization,
-    requireRole("employee"),
   );
   /**
    * GET /api/v1/my-payroll

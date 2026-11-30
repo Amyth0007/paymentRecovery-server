@@ -18,12 +18,12 @@
  *
  * ENDPOINTS                         ROLE                         PERMISSION
  *   GET    /types                   org_admin|sub_admin          leave.view
- *   GET    /types/available         employee                     -
+ *   GET    /types/available         any staff (self-service)     -
  *   POST   /types                   org_admin|sub_admin          leave.manage_types (201)
  *   PATCH  /types/:id               org_admin|sub_admin          leave.manage_types
  *   DELETE /types/:id               org_admin|sub_admin          leave.manage_types
- *   POST   /requests                org_admin|sub_admin|employee leave.request (201)
- *   GET    /requests/mine           employee                     leave.view
+ *   POST   /requests                any staff (self-service)     - (201, own profile only)
+ *   GET    /requests/mine           any staff (self-service)     -
  *   GET    /requests                org_admin|sub_admin          leave.view
  *   PATCH  /requests/:id/review     org_admin|sub_admin          leave.approve
  * ============================================================================
@@ -39,7 +39,10 @@ import {
   requireRole,
   requireTenant,
 } from "../../common/middleware/auth-guards.js";
-import { requireEnabledModule } from "../../common/middleware/module-guards.js";
+import {
+  requireEnabledModule,
+  requireSelfServiceModule,
+} from "../../common/middleware/module-guards.js";
 import { sendSuccess } from "../../common/utils/api-response.js";
 import { objectIdSchema } from "../../common/validators/schemas.js";
 import { requestMeta } from "../audit-logs/audit.service.js";
@@ -61,14 +64,18 @@ export function createLeaveRouter(config: AuthConfig) {
     createRequireAuth(config),
     requirePasswordChanged,
     requireTenant,
-    requireEnabledModule("leave"),
+    requireSelfServiceModule("leave"),
     rejectMismatchedOrganization,
   );
+  // Applying for and tracking your OWN leave is self-service for every staff member (any role) once
+  // the organization has the module on. Management routes add `manage` (per-user module grant).
+  const manage = requireEnabledModule("leave");
   /**
    * GET /types -> all leave types (incl. inactive) with balances, for the admin screen
    */
   router.get(
     "/types",
+    manage,
     requireRole("org_admin", "sub_admin"),
     requireActionPermission("leave.view"),
     asyncHandler(async (req, res) =>
@@ -81,7 +88,6 @@ export function createLeaveRouter(config: AuthConfig) {
    */
   router.get(
     "/types/available",
-    requireRole("employee"),
     asyncHandler(async (req, res) =>
       sendSuccess(res, await listLeaveTypes(req.auth!.organizationId!, false)),
     ),
@@ -91,6 +97,7 @@ export function createLeaveRouter(config: AuthConfig) {
    */
   router.post(
     "/types",
+    manage,
     requireRole("org_admin", "sub_admin"),
     requireActionPermission("leave.manage_types"),
     asyncHandler(async (req, res) =>
@@ -112,6 +119,7 @@ export function createLeaveRouter(config: AuthConfig) {
    */
   router.patch(
     "/types/:id",
+    manage,
     requireRole("org_admin", "sub_admin"),
     requireActionPermission("leave.manage_types"),
     asyncHandler(async (req, res) =>
@@ -132,6 +140,7 @@ export function createLeaveRouter(config: AuthConfig) {
    */
   router.delete(
     "/types/:id",
+    manage,
     requireRole("org_admin", "sub_admin"),
     requireActionPermission("leave.manage_types"),
     asyncHandler(async (req, res) =>
@@ -153,8 +162,6 @@ export function createLeaveRouter(config: AuthConfig) {
    */
   router.post(
     "/requests",
-    requireRole("org_admin", "sub_admin", "employee"),
-    requireActionPermission("leave.request"),
     asyncHandler(async (req, res) =>
       sendSuccess(
         res,
@@ -174,8 +181,6 @@ export function createLeaveRouter(config: AuthConfig) {
    */
   router.get(
     "/requests/mine",
-    requireRole("employee"),
-    requireActionPermission("leave.view"),
     asyncHandler(async (req, res) => {
       const requests = await listOwnLeaveRequests(req.auth!, req.auth!.organizationId!);
       sendSuccess(res, requests);
@@ -186,6 +191,7 @@ export function createLeaveRouter(config: AuthConfig) {
    */
   router.get(
     "/requests",
+    manage,
     requireRole("org_admin", "sub_admin"),
     requireActionPermission("leave.view"),
     asyncHandler(async (req, res) =>
@@ -198,6 +204,7 @@ export function createLeaveRouter(config: AuthConfig) {
    */
   router.patch(
     "/requests/:id/review",
+    manage,
     requireRole("org_admin", "sub_admin"),
     requireActionPermission("leave.approve"),
     asyncHandler(async (req, res) =>

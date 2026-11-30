@@ -12,8 +12,12 @@
  *   requireAuth                -> valid access token, sets req.auth
  *   requirePasswordChanged     -> blocks users who must still change a temp password
  *   requireTenant              -> caller belongs to an org (not a platform super admin)
- *   requireEnabledModule       -> org has the "attendance" module switched on
+ *   requireSelfServiceModule   -> org has the "attendance" module switched on
  *   rejectMismatchedOrganization -> stops cross-tenant ids in the URL/body
+ *
+ * TWO KINDS OF ROUTES
+ *   self-service  every staff member, for their OWN attendance (no grant needed)
+ *   management    `manage` (per-user attendance module grant) + requireRole + action permission
  *
  * PERMISSIONS
  *   requireRole(...)              -> caller's role must be listed (sub_admin also lets
@@ -22,21 +26,21 @@
  *                                    classic role users pass (the role check decides)
  *
  * ENDPOINTS                                       ROLE / PERMISSION                     RETURNS
- *   GET    /config                               attendance.view                       { policy, locations, todayShift }
+ *   GET    /config                               self-service                          { policy, locations, todayShift }
  *   GET    /employees                            admin|sub_admin|guard + view_all|adjust|guard_punch   [{ id, name, email, employeeNumber, profileId, hasLogin }]
- *   GET    /guard-config                         same as /employees                    { policy, locations }
- *   POST   /guard-punch                          same as /employees                    201 adjustment summary
+ *   GET    /guard-config                         admin|sub_admin|guard + guard_punch   { policy, locations }
+ *   POST   /guard-punch                          admin|sub_admin|guard + guard_punch   201 adjustment summary
  *   PATCH  /policy                               admin|sub_admin + manage_policy       policy
  *   POST   /locations                            admin|sub_admin + manage_locations    201 { id, ...location }
  *   PATCH  /locations/:id                        admin|sub_admin + manage_locations    { id, ...location }
  *   DELETE /locations/:id                        admin|sub_admin + manage_locations    { id, status: "inactive" }  (soft delete)
  *   PUT    /admin/adjustments                    admin|sub_admin + adjust              adjustment summary
  *   GET    /dashboard?date=YYYY-MM-DD            admin|sub_admin + view_all            today's counters
- *   GET    /records?from&to&status&page&limit    attendance.view                       records[] + meta (own only unless admin)
- *   POST   /check-in                             any member                            201 attendance record
- *   POST   /check-out                            any member                            attendance record
- *   POST   /corrections                          any member (own record)               201 correction
- *   GET    /corrections/mine                     any member                            corrections[] + meta
+ *   GET    /records?from&to&status&page&limit    self-service                          records[] + meta (own only unless view_all/adjust)
+ *   POST   /check-in                             self-service                          201 attendance record
+ *   POST   /check-out                            self-service                          attendance record
+ *   POST   /corrections                          self-service (own record)             201 correction
+ *   GET    /corrections/mine                     self-service                          corrections[] + meta
  *   GET    /corrections                          admin|sub_admin + review_corrections  corrections[] + meta
  *   PATCH  /corrections/:id/review               admin|sub_admin + review_corrections  correction
  *   (All permission names above are prefixed "attendance.", e.g. attendance.view_all.)
@@ -54,7 +58,10 @@ import {
   requireRole,
   requireTenant,
 } from "../../common/middleware/auth-guards.js";
-import { requireEnabledModule } from "../../common/middleware/module-guards.js";
+import {
+  requireEnabledModule,
+  requireSelfServiceModule,
+} from "../../common/middleware/module-guards.js";
 import { sendSuccess } from "../../common/utils/api-response.js";
 import { objectIdSchema } from "../../common/validators/schemas.js";
 import { requestMeta } from "../audit-logs/audit.service.js";
@@ -96,13 +103,17 @@ import {
 export function createAttendanceRouter(config: AuthConfig) {
   const router = Router();
   const requireAuth = createRequireAuth(config);
+  // Every staff member may record and see their OWN attendance once the organization has the
+  // module on. Management routes below add `manage` (the per-user module grant) plus their role and
+  // action checks.
   router.use(
     requireAuth,
     requirePasswordChanged,
     requireTenant,
-    requireEnabledModule("attendance"),
+    requireSelfServiceModule("attendance"),
     rejectMismatchedOrganization,
   );
+  const manage = requireEnabledModule("attendance");
 
   /* ------------------------------------------------------------------------ */
   /* Configuration (policy, offices, today's shift)                           */
@@ -112,7 +123,6 @@ export function createAttendanceRouter(config: AuthConfig) {
   // Used by the mobile/web check-in screen before showing the punch button.
   router.get(
     "/config",
-    requireActionPermission("attendance.view"),
     asyncHandler(async (req, res) => {
       sendSuccess(res, await getAttendanceConfig(req.auth!, req.auth!.organizationId!));
     }),
@@ -121,6 +131,7 @@ export function createAttendanceRouter(config: AuthConfig) {
   // GET /employees -> people an admin/guard can pick when adjusting or punching for someone.
   router.get(
     "/employees",
+    manage,
     requireRole("org_admin", "sub_admin", "guard"),
     requireAnyActionPermission(
       "attendance.view_all",
@@ -135,12 +146,10 @@ export function createAttendanceRouter(config: AuthConfig) {
   // GET /guard-config -> { policy, locations } (same as /config without the caller's own shift).
   router.get(
     "/guard-config",
+    manage,
     requireRole("org_admin", "sub_admin", "guard"),
-    requireAnyActionPermission(
-      "attendance.view_all",
-      "attendance.adjust",
-      "attendance.guard_punch",
-    ),
+    // Punching for someone else is its own duty: seeing or adjusting records does not include it.
+    requireActionPermission("attendance.guard_punch"),
     asyncHandler(async (req, res) => {
       const config = await getAttendanceConfig(req.auth!, req.auth!.organizationId!);
       sendSuccess(res, { policy: config.policy, locations: config.locations });
@@ -151,12 +160,10 @@ export function createAttendanceRouter(config: AuthConfig) {
   // A guard records check-in/out for another employee (stored as an attendance_adjustment).
   router.post(
     "/guard-punch",
+    manage,
     requireRole("org_admin", "sub_admin", "guard"),
-    requireAnyActionPermission(
-      "attendance.view_all",
-      "attendance.adjust",
-      "attendance.guard_punch",
-    ),
+    // Punching for someone else is its own duty: seeing or adjusting records does not include it.
+    requireActionPermission("attendance.guard_punch"),
     asyncHandler(async (req, res) => {
       sendSuccess(
         res,
@@ -175,6 +182,7 @@ export function createAttendanceRouter(config: AuthConfig) {
   // PATCH /policy  body: attendancePolicySchema -> saved policy (upsert, one row per org)
   router.patch(
     "/policy",
+    manage,
     requireRole("org_admin", "sub_admin"),
     requireActionPermission("attendance.manage_policy"),
     asyncHandler(async (req, res) => {
@@ -193,6 +201,7 @@ export function createAttendanceRouter(config: AuthConfig) {
   // POST /locations  body: officeLocationSchema -> 201 { id, name, address, latitude, ... }
   router.post(
     "/locations",
+    manage,
     requireRole("org_admin", "sub_admin"),
     requireActionPermission("attendance.manage_locations"),
     asyncHandler(async (req, res) => {
@@ -209,6 +218,7 @@ export function createAttendanceRouter(config: AuthConfig) {
   // PATCH /locations/:id  body: officeLocationSchema (full replace) -> { id, ...location }
   router.patch(
     "/locations/:id",
+    manage,
     requireRole("org_admin", "sub_admin"),
     requireActionPermission("attendance.manage_locations"),
     asyncHandler(async (req, res) => {
@@ -230,6 +240,7 @@ export function createAttendanceRouter(config: AuthConfig) {
   // DELETE /locations/:id -> { id, status: "inactive" }  (soft delete; history keeps the id)
   router.delete(
     "/locations/:id",
+    manage,
     requireRole("org_admin", "sub_admin"),
     requireActionPermission("attendance.manage_locations"),
     asyncHandler(async (req, res) => {
@@ -249,6 +260,7 @@ export function createAttendanceRouter(config: AuthConfig) {
   // Idempotent per (employee, date): creates or overwrites the admin override for that day.
   router.put(
     "/admin/adjustments",
+    manage,
     requireRole("org_admin", "sub_admin"),
     requireActionPermission("attendance.adjust"),
     asyncHandler(async (req, res) => {
@@ -269,6 +281,7 @@ export function createAttendanceRouter(config: AuthConfig) {
   // `date` defaults to "today" in the org's time zone.
   router.get(
     "/dashboard",
+    manage,
     requireRole("org_admin", "sub_admin"),
     requireActionPermission("attendance.view_all"),
     asyncHandler(async (req, res) => {
@@ -281,7 +294,6 @@ export function createAttendanceRouter(config: AuthConfig) {
   // Non-admins only ever see their own rows (enforced in the service).
   router.get(
     "/records",
-    requireActionPermission("attendance.view"),
     asyncHandler(async (req, res) => {
       const query = attendanceListQuerySchema.parse(req.query);
       const result = await listAttendanceRecords(req.auth!, req.auth!.organizationId!, query);
@@ -360,6 +372,7 @@ export function createAttendanceRouter(config: AuthConfig) {
   // GET /corrections?status=pending -> all corrections in the org, with employee name/email
   router.get(
     "/corrections",
+    manage,
     requireRole("org_admin", "sub_admin"),
     requireActionPermission("attendance.review_corrections"),
     asyncHandler(async (req, res) => {
@@ -373,6 +386,7 @@ export function createAttendanceRouter(config: AuthConfig) {
   // Approving rewrites the attendance record's times and recomputes worked minutes.
   router.patch(
     "/corrections/:id/review",
+    manage,
     requireRole("org_admin", "sub_admin"),
     requireActionPermission("attendance.review_corrections"),
     asyncHandler(async (req, res) => {

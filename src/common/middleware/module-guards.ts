@@ -93,6 +93,32 @@ export async function assertModuleAccess(
 }
 
 /**
+ * Self-service gate: only checks that the ORGANIZATION has the module switched on.
+ *
+ * Every staff account may always work with its OWN records (clock in/out, own attendance history,
+ * own leave, own overtime, own payslips) – that is part of being an employee, not a permission an
+ * administrator hands out. Per-user module and action grants only decide MANAGEMENT access
+ * (other people's records, approvals, configuration). Services behind these routes must therefore
+ * restrict data to the caller (see e.g. listOwnPayrollRuns, listOwnOvertime).
+ *
+ * Example:
+ *   router.get("/mine", requireSelfServiceModule("overtime"), handler)
+ *   field executive, overtime on for the org, no overtime grant -> passes
+ *   overtime switched off for the org                           -> 403 MODULE_DISABLED
+ *   platform super admin (no organization)                      -> 403 FORBIDDEN
+ */
+export function requireSelfServiceModule(moduleKey: ModuleKey): RequestHandler {
+  return asyncHandler(async (req, _res, next) => {
+    const organizationId = req.auth?.organizationId;
+    if (!organizationId || req.auth?.role === "super_admin") {
+      throw new AppError("FORBIDDEN", "Organization access is required", 403);
+    }
+    await assertModuleEnabled(organizationId, moduleKey);
+    next();
+  });
+}
+
+/**
  * Route middleware form of assertModuleAccess for the caller's own organization.
  *
  * Example:

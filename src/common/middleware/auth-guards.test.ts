@@ -12,7 +12,7 @@ const auth = {
 };
 
 async function runPermission(
-  permission: "customers.archive" | "attendance.adjust",
+  permission: Parameters<typeof requireActionPermission>[0],
   actionPermissions: string[],
   actor: Record<string, unknown> = auth,
 ) {
@@ -40,6 +40,27 @@ async function runPermission(
 
 describe("subadmin action permission guard", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it("lets a module's change action imply its view permission", async () => {
+    expect(await runPermission("customers.view", ["customers.create"])).toBeUndefined();
+  });
+
+  it("does not let narrow duties reveal everyone's records", async () => {
+    // Applying for own leave must not open the org-wide leave list.
+    expect(await runPermission("leave.view", ["leave.request"])).toMatchObject({ statusCode: 403 });
+    // Seeing the shift roster must not open employee profiles.
+    expect(await runPermission("workforce.view", ["workforce.view_shifts"])).toMatchObject({
+      statusCode: 403,
+    });
+  });
+
+  it("does not treat attendance view rights as guard-station punching", async () => {
+    const error = await runPermission("attendance.guard_punch", [
+      "attendance.view_all",
+      "attendance.adjust",
+    ]);
+    expect(error).toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+  });
 
   it("allows an explicitly granted action", async () => {
     expect(await runPermission("customers.archive", ["customers.archive"])).toBeUndefined();

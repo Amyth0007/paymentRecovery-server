@@ -293,6 +293,8 @@ export const overtimeCreateSchema = z.object({
   actualMinutes: z.number().int().min(0).max(1440),
   reason: z.string().trim().min(3).max(500),
 });
+/** Self-service overtime request: the employee is always the caller, so no employeeId is accepted. */
+export const ownOvertimeCreateSchema = overtimeCreateSchema.omit({ employeeId: true });
 /* -------------------------------------------------------------------------- */
 /* Payroll runs                                                               */
 /* -------------------------------------------------------------------------- */

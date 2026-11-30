@@ -39,7 +39,7 @@ import { sendSuccess } from "../../common/utils/api-response.js";
 import { requestMeta } from "../audit-logs/audit.service.js";
 import { MAX_FILE_SIZE_BYTES, resolveImageMimeType, uploadParamsSchema } from "./files.schemas.js";
 import { getFileAsset, saveUploadedFile } from "./files.service.js";
-import { assertModuleAccess } from "../../common/middleware/module-guards.js";
+import { assertModuleAccess, assertModuleEnabled } from "../../common/middleware/module-guards.js";
 import type { ModuleKey } from "../organizations/module-registry.js";
 import type { Purpose } from "./files.service.js";
 import { effectiveUserAccess } from "../users/user-access.service.js";
@@ -58,6 +58,21 @@ const PURPOSE_MODULE: Partial<Record<Purpose, ModuleKey>> = {
   attendance_correction: "attendance",
   visitor_registration: "visitors",
 };
+
+/**
+ * Attendance photos belong to every staff member's own clock-in / correction (self-service), so
+ * only the organization switch is checked here; who may SEE someone else's photo is decided by the
+ * per-person check in the download route.
+ */
+const SELF_SERVICE_PURPOSES = new Set<Purpose>(["attendance_photo", "attendance_correction"]);
+
+async function assertPurposeModule(req: import("express").Request, purpose: Purpose) {
+  const requiredModule = PURPOSE_MODULE[purpose];
+  if (!requiredModule) return;
+  if (SELF_SERVICE_PURPOSES.has(purpose))
+    await assertModuleEnabled(req.auth!.organizationId!, requiredModule);
+  else await assertModuleAccess(req.auth!.organizationId!, requiredModule, req.auth);
+}
 
 /**
  * multer config: keep the file in memory (req.file.buffer), max 10 MB, images only.
@@ -134,9 +149,7 @@ export function createFilesRouter(config: AuthConfig) {
         throw new AppError("VALIDATION_ERROR", "A file is required", 400);
       }
       const parsed = uploadParamsSchema.parse(req.body);
-      const requiredModule = PURPOSE_MODULE[parsed.purpose];
-      if (requiredModule)
-        await assertModuleAccess(req.auth!.organizationId!, requiredModule, req.auth);
+      await assertPurposeModule(req, parsed.purpose);
       const result = await saveUploadedFile(
         req.auth!,
         req.auth!.organizationId!,
@@ -173,9 +186,7 @@ export function createFilesRouter(config: AuthConfig) {
       // Attendance photos (selfies at clock-in) get the strict per-person check below.
       const attendanceFile =
         fileAsset.purpose === "attendance_photo" || fileAsset.purpose === "attendance_correction";
-      const requiredModule = PURPOSE_MODULE[fileAsset.purpose];
-      if (requiredModule)
-        await assertModuleAccess(req.auth!.organizationId!, requiredModule, req.auth);
+      await assertPurposeModule(req, fileAsset.purpose as Purpose);
       if (
         attendanceFile &&
         fileAsset.uploadedBy?.toString() !== req.auth!.userId &&

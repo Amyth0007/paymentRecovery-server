@@ -26,6 +26,7 @@ import {
   createRequireAuth,
   rejectMismatchedOrganization,
   requireActionPermission,
+  requireRole,
   requirePasswordChanged,
   requireTenant,
 } from "../../common/middleware/auth-guards.js";
@@ -58,6 +59,11 @@ export function createWorkforceReportsRouter(config: AuthConfig) {
     requireTenant,
     rejectMismatchedOrganization,
     requireEnabledModule("reports"),
+    // Org-wide HR data (everyone's attendance, pay, overtime, leave). Classic-role team members
+    // (field executive, employee, …) skip action checks, so without this role gate a "Reports"
+    // module grant alone exposed payroll to them. Action-scoped team members still pass here and
+    // then need the specific permission on each report.
+    requireRole("org_admin", "sub_admin"),
   );
   /**
    * GET /attendance?from=2026-11-01&to=2026-11-30 -> per-employee attendance summary for the range

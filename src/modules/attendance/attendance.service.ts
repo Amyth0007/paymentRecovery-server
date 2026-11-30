@@ -823,9 +823,10 @@ export async function listAttendanceRecords(
 ) {
   const actionScoped = usesActionPermissions(actor);
   const access = actionScoped ? await effectiveUserAccess(actor.userId) : null;
+  // Org-wide records are management data: org admins, or users explicitly granted view_all / adjust.
+  // Everyone else (including classic-role accounts managers and field executives) sees only their own.
   const isAdmin =
     actor.role === "org_admin" ||
-    (!actionScoped && actor.role === "accounts_manager") ||
     (actionScoped &&
       Boolean(
         access?.actions.includes("attendance.view_all") ||

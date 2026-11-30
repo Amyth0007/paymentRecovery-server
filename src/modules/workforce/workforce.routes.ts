@@ -52,7 +52,7 @@
 import { Router } from "express";
 import multer from "multer";
 import { AppError } from "../../common/errors/app-error.js";
-import type { AuthConfig } from "../../common/auth/auth-context.js";
+import { TENANT_ROLES, type AuthConfig } from "../../common/auth/auth-context.js";
 import { asyncHandler } from "../../common/middleware/async-handler.js";
 import {
   createRequireAuth,
@@ -472,7 +472,8 @@ export function createWorkforceRouter(config: AuthConfig) {
    */
   router.post(
     "/shift-swaps",
-    requireRole("org_admin", "sub_admin", "employee"),
+    // Own swap requests: self-service for every staff role (the service uses the caller's profile).
+    requireRole(...TENANT_ROLES),
     asyncHandler(async (req, res) =>
       sendSuccess(
         res,
@@ -492,7 +493,8 @@ export function createWorkforceRouter(config: AuthConfig) {
    */
   router.get(
     "/shift-swaps/mine",
-    requireRole("org_admin", "sub_admin", "employee"),
+    // Own swap requests: self-service for every staff role (the service uses the caller's profile).
+    requireRole(...TENANT_ROLES),
     asyncHandler(async (req, res) =>
       sendSuccess(res, await listShiftSwaps(req.auth!, req.auth!.organizationId!, true)),
     ),
@@ -536,7 +538,8 @@ export function createWorkforceRouter(config: AuthConfig) {
    */
   router.delete(
     "/shift-swaps/:id",
-    requireRole("org_admin", "sub_admin", "employee"),
+    // Own swap requests: self-service for every staff role (the service uses the caller's profile).
+    requireRole(...TENANT_ROLES),
     asyncHandler(async (req, res) =>
       sendSuccess(
         res,

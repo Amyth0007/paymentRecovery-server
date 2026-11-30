@@ -72,6 +72,7 @@ import type {
   employeeCreateSchema,
   employeeUpdateSchema,
   overtimeCreateSchema,
+  ownOvertimeCreateSchema,
   overtimePolicySchema,
   payStructureSchema,
   payrollPaymentSchema,
@@ -2238,6 +2239,89 @@ export async function createOvertimeEntry(
     status: entry!.status,
     actualMinutes: entry!.actualMinutes,
   };
+}
+
+/**
+ * Self-service: the caller's OWN overtime entries plus the active policies they can claim under.
+ * Works for every staff role (field executive, accounts manager, guard, …) – no overtime grant needed.
+ * Returns empty lists when no employee profile is linked to the login.
+ *
+ * Example:
+ *   await listOwnOvertime(fieldExec, "org-1")
+ *   // -> { linked: true, policies: [{ id: "ot-1", name: "Standard OT", ... }],
+ *   //      entries: [{ id: "e1", workDate: "2026-11-12", actualMinutes: 95, status: "pending", ... }] }
+ */
+export async function listOwnOvertime(actor: AuthContext, orgId: string) {
+  const employee = await findEmployeeProfileForUser(orgId, actor.userId);
+  // Policies are org-wide configuration; listing them unscoped is safe (no employee data).
+  const { policies } = await listOvertime(
+    { ...actor, workforceScope: undefined },
+    orgId,
+    "policies",
+  );
+  if (!employee) return { linked: false, policies: policies.filter(isPolicyActive), entries: [] };
+  const entries = await db
+    .select({ entry: overtimeEntries, employee: employeeRefColumns })
+    .from(overtimeEntries)
+    .leftJoin(workforceEmployees, eq(workforceEmployees.id, overtimeEntries.employeeId))
+    .where(
+      and(eq(overtimeEntries.organizationId, orgId), eq(overtimeEntries.employeeId, employee.id)),
+    )
+    .orderBy(desc(overtimeEntries.workDate), desc(overtimeEntries.createdAt))
+    .limit(500);
+  return {
+    linked: true,
+    policies: policies.filter(isPolicyActive),
+    entries: entries.map(({ entry: item, employee: ref }) => ({
+      id: item.id,
+      employee: ref ?? null,
+      workDate: item.workDate,
+      actualMinutes: item.actualMinutes,
+      calculatedMinutes: item.calculatedMinutes,
+      approvedMinutes: item.approvedMinutes,
+      hourlyRateMinor: item.hourlyRateMinor,
+      payableAmountMinor: item.payableAmountMinor,
+      status: item.status,
+      reason: item.reason,
+      policySnapshot: item.policySnapshot,
+    })),
+  };
+}
+
+function isPolicyActive(policy: { status: string }) {
+  return policy.status === "active";
+}
+
+/**
+ * Self-service: the caller requests overtime for THEMSELVES. Same rules as a manager-recorded entry
+ * (policy, rounding, daily cap) and it starts "pending" until a manager with overtime.approve reviews it.
+ *
+ * Example:
+ *   await createOwnOvertimeEntry(fieldExec, "org-1",
+ *     { workDate: "2026-11-12", policyId: "ot-1", actualMinutes: 95, reason: "Month-end collections" }, meta)
+ *   // -> { id: "e9", calculatedMinutes: 90, status: "pending", actualMinutes: 95 }
+ *   no active employee profile linked -> 404 "An active employee profile linked to your account is required"
+ */
+export async function createOwnOvertimeEntry(
+  actor: AuthContext,
+  orgId: string,
+  input: z.infer<typeof ownOvertimeCreateSchema>,
+  meta: RequestMeta,
+) {
+  const employee = await findEmployeeProfileForUser(orgId, actor.userId, true);
+  if (!employee)
+    throw new AppError(
+      "NOT_FOUND",
+      "An active employee profile linked to your account is required",
+      404,
+    );
+  // The caller's own profile is always "in scope" for them, whatever management scope they hold.
+  return createOvertimeEntry(
+    { ...actor, workforceScope: undefined },
+    orgId,
+    { ...input, employeeId: employee.id },
+    meta,
+  );
 }
 
 export async function reviewOvertime(

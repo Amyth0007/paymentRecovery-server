@@ -47,7 +47,8 @@ export const ACTION_PERMISSIONS = [
   { key: "commitments.evaluate", module: "commitments", name: "Evaluate commitments" },
   { key: "reports.view", module: "reports", name: "View reports" },
   { key: "gmail.send", module: "gmail", name: "Send customer emails" },
-  { key: "attendance.view", module: "attendance", name: "View my attendance" },
+  // Legacy key: own attendance is self-service for everyone now; kept so stored grants stay valid.
+  { key: "attendance.view", module: "attendance", name: "View my attendance (always allowed)" },
   { key: "attendance.view_all", module: "attendance", name: "View organization attendance" },
   { key: "attendance.manage_policy", module: "attendance", name: "Manage attendance rules" },
   { key: "attendance.manage_locations", module: "attendance", name: "Manage office locations" },
@@ -91,7 +92,8 @@ export const ACTION_PERMISSIONS = [
   { key: "payroll.record_payment", module: "payroll", name: "Record salary payments" },
   { key: "leave.view", module: "leave", name: "View leave balances and requests" },
   { key: "leave.manage_types", module: "leave", name: "Manage leave types and allocations" },
-  { key: "leave.request", module: "leave", name: "Create leave requests" },
+  // Legacy key: applying for your own leave is self-service for everyone now.
+  { key: "leave.request", module: "leave", name: "Apply for own leave (always allowed)" },
   { key: "leave.approve", module: "leave", name: "Approve or reject leave" },
   { key: "compliance.view", module: "compliance", name: "View compliance rule versions" },
   { key: "compliance.manage", module: "compliance", name: "Draft compliance rule versions" },
@@ -105,6 +107,33 @@ export const ACTION_PERMISSIONS = [
   { key: "visitors.check_in", module: "visitors", name: "Check visitors in" },
   { key: "visitors.check_out", module: "visitors", name: "Check visitors out" },
 ] as const;
+
+/**
+ * Keys that describe what a person does with their OWN records. They are no longer required by any
+ * route (self-service is open to every staff member) and the permission editor hides them.
+ */
+export const SELF_SERVICE_ACTIONS: ReadonlySet<string> = new Set([
+  "attendance.view",
+  "leave.request",
+]);
+
+/**
+ * Actions that do NOT imply the module's "<module>.view" permission. Normally holding any action of a
+ * module (e.g. "customers.create") implies you can see its list ("customers.view"). These are narrow
+ * duties whose holder must not see everyone's records just because of them:
+ *   attendance.guard_punch   punching for someone at the gate      ≠ seeing org attendance
+ *   workforce.view_shifts    seeing the roster                     ≠ seeing employee profiles
+ *   visitors.register / check_in / check_out   front-desk duties  ≠ the full registrations log
+ *   + the self-service keys above
+ */
+export const ACTIONS_NOT_IMPLYING_VIEW: ReadonlySet<string> = new Set([
+  ...SELF_SERVICE_ACTIONS,
+  "attendance.guard_punch",
+  "workforce.view_shifts",
+  "visitors.register",
+  "visitors.check_in",
+  "visitors.check_out",
+]);
 
 /** Union of all action keys, e.g. "customers.view" | "payments.record" | … */
 export type ActionPermissionKey = (typeof ACTION_PERMISSIONS)[number]["key"];

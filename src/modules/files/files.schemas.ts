@@ -25,6 +25,7 @@ export const FILE_PURPOSES = [
   "attendance_photo",
   "attendance_correction",
   "visitor_registration",
+  "job_work_document",
 ] as const;
 
 /** Multipart text fields of POST /api/v1/files/upload. Example: { purpose: "payment_support" } */

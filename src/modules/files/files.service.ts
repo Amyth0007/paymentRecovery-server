@@ -258,3 +258,43 @@ export async function savePublicVisitorUpload(organizationId: string, file: Expr
     sizeBytes: asset.sizeBytes,
   };
 }
+
+/**
+ * Removes a Job Work attachment that belongs to the caller's organization.
+ * Cloudinary assets are destroyed for image and raw resource types; local files are unlinked.
+ */
+export async function deleteJobWorkFile(actor: AuthContext, organizationId: string, fileId: string, meta: RequestMeta) {
+  const { fileAsset, absolutePath } = await getFileAsset(organizationId, fileId);
+  if (fileAsset.purpose !== "job_work_document") {
+    throw new AppError("FORBIDDEN", "This file cannot be removed from Job Work", 403);
+  }
+  const env = loadEnv();
+  if (fileAsset.cloudinaryPublicId && env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET) {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = createHash("sha1")
+      .update(`public_id=${fileAsset.cloudinaryPublicId}&timestamp=${timestamp}${env.CLOUDINARY_API_SECRET}`)
+      .digest("hex");
+    const body = new URLSearchParams({
+      public_id: fileAsset.cloudinaryPublicId,
+      timestamp: String(timestamp),
+      api_key: env.CLOUDINARY_API_KEY,
+      signature,
+    });
+    for (const resourceType of ["image", "raw"]) {
+      await fetch(`https://api.cloudinary.com/v1_1/${env.CLOUDINARY_CLOUD_NAME}/${resourceType}/destroy`, { method: "POST", body });
+    }
+  }
+  if (absolutePath) {
+    await fs.unlink(absolutePath).catch(() => undefined);
+  }
+  await db.delete(fileAssets).where(and(eq(fileAssets.id, fileId), eq(fileAssets.organizationId, organizationId)));
+  await recordAudit({
+    actor,
+    action: "file.deleted",
+    entityType: "file",
+    entityId: fileId,
+    organizationId,
+    before: { purpose: fileAsset.purpose, filename: fileAsset.originalFilename, publicId: fileAsset.cloudinaryPublicId },
+    meta,
+  });
+}

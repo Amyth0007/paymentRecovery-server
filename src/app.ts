@@ -56,6 +56,7 @@ import { createComplianceRouter } from "./modules/workforce/compliance.routes.js
 import { createCompliancePlatformRouter } from "./modules/workforce/compliance-platform.routes.js";
 import "./types/express.js";
 import { createVisitorRouter } from "./modules/visitors/visitor.routes.js";
+import { createJobWorkRouter } from "./modules/job-work/job-work.routes.js";
 
 /**
  * Things the app needs from the outside world. Injected (instead of imported) so
@@ -202,6 +203,7 @@ export function createApp(dependencies: AppDependencies) {
   app.use("/api/v1/my-payroll", createSelfPayrollRouter(dependencies.authConfig));
   app.use("/api/v1/leave", createLeaveRouter(dependencies.authConfig));
   app.use("/api/v1/visitors", createVisitorRouter(dependencies.authConfig));
+  app.use("/api/v1/job-work", createJobWorkRouter(dependencies.authConfig));
   app.use("/api/v1/workforce-reports", createWorkforceReportsRouter(dependencies.authConfig));
   app.use("/api/v1/compliance", createComplianceRouter(dependencies.authConfig));
   app.use("/api/v1/platform/compliance", createCompliancePlatformRouter(dependencies.authConfig));

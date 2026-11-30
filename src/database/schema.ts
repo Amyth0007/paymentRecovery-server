@@ -353,6 +353,7 @@ export const FILE_PURPOSES = [
   "attendance_photo",
   "attendance_correction",
   "visitor_registration",
+  "job_work_document",
 ] as const;
 
 export const fileAssets = pgTable(
@@ -1541,4 +1542,325 @@ export const visitorUploads = pgTable(
     uniqueIndex().on(t.passId, t.fieldKey, t.fileAssetId),
     index().on(t.organizationId, t.passId),
   ],
+);
+
+export type JobWorkBankDetails = {
+  accountName: string;
+  accountNumber: string;
+  ifsc: string;
+  bankName: string;
+};
+
+export const jobWorkCounters = pgTable(
+  "job_work_counters",
+  {
+    id: id(),
+    organizationId: orgRef(),
+    kind: text().notNull(),
+    value: integer().notNull().default(0),
+  },
+  (t) => [uniqueIndex("job_work_counters_org_kind").on(t.organizationId, t.kind)],
+);
+
+export const jobWorkServiceCategories = pgTable(
+  "job_work_service_categories",
+  {
+    id: id(),
+    organizationId: orgRef(),
+    code: text().notNull(),
+    name: text().notNull(),
+    active: boolean().notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("job_work_service_categories_org_code").on(t.organizationId, t.code)],
+);
+
+export const jobWorkDefectCategories = pgTable(
+  "job_work_defect_categories",
+  {
+    id: id(),
+    organizationId: orgRef(),
+    name: text().notNull(),
+    active: boolean().notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("job_work_defect_categories_org_name").on(t.organizationId, t.name)],
+);
+
+export const jobWorkVendors = pgTable(
+  "job_work_vendors",
+  {
+    id: id(),
+    organizationId: orgRef(),
+    code: text().notNull(),
+    name: text().notNull(),
+    contactPerson: text().notNull().default(""),
+    email: text().notNull().default(""),
+    mobile: text().notNull().default(""),
+    gstNumber: text().notNull().default(""),
+    panNumber: text().notNull().default(""),
+    address: jsonb().$type<Address>().notNull().default(EMPTY_ADDRESS),
+    services: textArray(),
+    paymentTerms: text().notNull().default(""),
+    bankDetails: jsonb().$type<JobWorkBankDetails>().notNull().default({
+      accountName: "",
+      accountNumber: "",
+      ifsc: "",
+      bankName: "",
+    }),
+    notes: text().notNull().default(""),
+    status: text().notNull().default("active"),
+    attachmentIds: uuidArray(),
+    createdBy: userRef(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("job_work_vendors_org_code").on(t.organizationId, t.code),
+    index("job_work_vendors_org_status").on(t.organizationId, t.status),
+  ],
+);
+
+export const jobWorkOrders = pgTable(
+  "job_work_orders",
+  {
+    id: id(),
+    organizationId: orgRef(),
+    orderNumber: text().notNull(),
+    vendorId: uuid()
+      .notNull()
+      .references(() => jobWorkVendors.id),
+    status: text().notNull().default("draft"),
+    priority: text().notNull().default("normal"),
+    orderDate: text().notNull(),
+    expectedDeliveryDate: text().notNull(),
+    instructions: text().notNull().default(""),
+    attachmentIds: uuidArray(),
+    createdBy: userRef(),
+    approvedBy: userRef(),
+    approvedAt: ts(),
+    cancelledAt: ts(),
+    cancelReason: text().notNull().default(""),
+    holdReason: text().notNull().default(""),
+    previousStatus: text(),
+    completionNote: text().notNull().default(""),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("job_work_orders_org_number").on(t.organizationId, t.orderNumber),
+    index("job_work_orders_org_status").on(t.organizationId, t.status),
+    index("job_work_orders_org_vendor").on(t.organizationId, t.vendorId),
+  ],
+);
+
+export const jobWorkOrderItems = pgTable(
+  "job_work_order_items",
+  {
+    id: id(),
+    organizationId: orgRef(),
+    orderId: uuid()
+      .notNull()
+      .references(() => jobWorkOrders.id, { onDelete: "cascade" }),
+    productName: text().notNull(),
+    productCode: text().notNull().default(""),
+    description: text().notNull().default(""),
+    processingType: text().notNull().default(""),
+    quantity: doublePrecision().notNull(),
+    unit: text().notNull().default("pcs"),
+    rateMinor: money().notNull().default(0),
+    sortOrder: integer().notNull().default(0),
+  },
+  (t) => [index("job_work_order_items_order").on(t.orderId)],
+);
+
+export const jobWorkDispatches = pgTable(
+  "job_work_dispatches",
+  {
+    id: id(),
+    organizationId: orgRef(),
+    dispatchNumber: text().notNull(),
+    orderId: uuid()
+      .notNull()
+      .references(() => jobWorkOrders.id),
+    vendorId: uuid()
+      .notNull()
+      .references(() => jobWorkVendors.id),
+    challanNumber: text().notNull().default(""),
+    dispatchDate: text().notNull(),
+    expectedReturnDate: text().notNull().default(""),
+    transporter: text().notNull().default(""),
+    vehicleNumber: text().notNull().default(""),
+    remarks: text().notNull().default(""),
+    status: text().notNull().default("dispatched"),
+    acknowledgedAt: ts(),
+    acknowledgedByName: text().notNull().default(""),
+    attachmentIds: uuidArray(),
+    createdBy: userRef(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("job_work_dispatches_org_number").on(t.organizationId, t.dispatchNumber),
+    index("job_work_dispatches_org_order").on(t.organizationId, t.orderId),
+  ],
+);
+
+export const jobWorkDispatchItems = pgTable(
+  "job_work_dispatch_items",
+  {
+    id: id(),
+    organizationId: orgRef(),
+    dispatchId: uuid()
+      .notNull()
+      .references(() => jobWorkDispatches.id, { onDelete: "cascade" }),
+    orderItemId: uuid()
+      .notNull()
+      .references(() => jobWorkOrderItems.id),
+    quantity: doublePrecision().notNull(),
+    adjustmentReason: text().notNull().default(""),
+  },
+  (t) => [index("job_work_dispatch_items_dispatch").on(t.dispatchId)],
+);
+
+export const jobWorkReceipts = pgTable(
+  "job_work_receipts",
+  {
+    id: id(),
+    organizationId: orgRef(),
+    receiptNumber: text().notNull(),
+    dispatchId: uuid()
+      .notNull()
+      .references(() => jobWorkDispatches.id),
+    orderId: uuid()
+      .notNull()
+      .references(() => jobWorkOrders.id),
+    vendorId: uuid()
+      .notNull()
+      .references(() => jobWorkVendors.id),
+    receivedDate: text().notNull(),
+    remarks: text().notNull().default(""),
+    attachmentIds: uuidArray(),
+    createdBy: userRef(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("job_work_receipts_org_number").on(t.organizationId, t.receiptNumber),
+    index("job_work_receipts_org_dispatch").on(t.organizationId, t.dispatchId),
+  ],
+);
+
+export const jobWorkReceiptItems = pgTable(
+  "job_work_receipt_items",
+  {
+    id: id(),
+    organizationId: orgRef(),
+    receiptId: uuid()
+      .notNull()
+      .references(() => jobWorkReceipts.id, { onDelete: "cascade" }),
+    dispatchItemId: uuid()
+      .notNull()
+      .references(() => jobWorkDispatchItems.id),
+    receivedQty: doublePrecision().notNull(),
+    acceptedQty: doublePrecision().notNull(),
+    rejectedQty: doublePrecision().notNull(),
+    damagedQty: doublePrecision().notNull(),
+  },
+  (t) => [
+    index("job_work_receipt_items_receipt").on(t.receiptId),
+    index("job_work_receipt_items_dispatch_item").on(t.dispatchItemId),
+  ],
+);
+
+export const jobWorkInspections = pgTable(
+  "job_work_inspections",
+  {
+    id: id(),
+    organizationId: orgRef(),
+    receiptId: uuid()
+      .notNull()
+      .references(() => jobWorkReceipts.id),
+    receiptItemId: uuid()
+      .notNull()
+      .references(() => jobWorkReceiptItems.id),
+    inspectedQty: doublePrecision().notNull(),
+    acceptedQty: doublePrecision().notNull(),
+    rejectedQty: doublePrecision().notNull(),
+    reworkQty: doublePrecision().notNull(),
+    defectCategory: text().notNull().default(""),
+    rejectionReason: text().notNull().default(""),
+    notes: text().notNull().default(""),
+    inspectionDate: text().notNull(),
+    inspectorName: text().notNull().default(""),
+    status: text().notNull(),
+    approvedAt: ts(),
+    approvedBy: userRef(),
+    attachmentIds: uuidArray(),
+    createdBy: userRef(),
+    ...timestamps,
+  },
+  (t) => [
+    index("job_work_inspections_org_receipt_item").on(t.organizationId, t.receiptItemId),
+    index("job_work_inspections_receipt").on(t.receiptId),
+  ],
+);
+
+export const jobWorkBills = pgTable(
+  "job_work_bills",
+  {
+    id: id(),
+    organizationId: orgRef(),
+    billNumber: text().notNull(),
+    vendorId: uuid()
+      .notNull()
+      .references(() => jobWorkVendors.id),
+    orderId: uuid().references(() => jobWorkOrders.id),
+    vendorInvoiceNumber: text().notNull().default(""),
+    invoiceDate: text().notNull(),
+    dueDate: text().notNull(),
+    amountMinor: money().notNull(),
+    taxMinor: money().notNull().default(0),
+    notes: text().notNull().default(""),
+    status: text().notNull().default("issued"),
+    attachmentIds: uuidArray(),
+    createdBy: userRef(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("job_work_bills_org_number").on(t.organizationId, t.billNumber),
+    index("job_work_bills_org_vendor").on(t.organizationId, t.vendorId),
+    index("job_work_bills_org_status").on(t.organizationId, t.status),
+  ],
+);
+
+export const jobWorkPayments = pgTable(
+  "job_work_payments",
+  {
+    id: id(),
+    organizationId: orgRef(),
+    billId: uuid()
+      .notNull()
+      .references(() => jobWorkBills.id, { onDelete: "cascade" }),
+    amountMinor: money().notNull(),
+    paidOn: text().notNull(),
+    method: text().notNull().default(""),
+    reference: text().notNull().default(""),
+    notes: text().notNull().default(""),
+    attachmentIds: uuidArray(),
+    createdBy: userRef(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("job_work_payments_bill").on(t.billId)],
+);
+
+export const jobWorkReconciliations = pgTable(
+  "job_work_reconciliations",
+  {
+    id: id(),
+    organizationId: orgRef(),
+    scope: text().notNull(),
+    scopeId: uuid().notNull(),
+    notes: text().notNull().default(""),
+    snapshot: jsonb().$type<Record<string, unknown>>().notNull(),
+    createdBy: userRef(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("job_work_reconciliations_org_created").on(t.organizationId, t.createdAt)],
 );

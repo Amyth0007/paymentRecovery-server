@@ -99,6 +99,11 @@ export const MODULES = {
     description: "Visitor forms, registration passes, QR codes, and visitor records",
     defaultEnabled: false,
   },
+  job_work: {
+    name: "Job Work",
+    description: "Outsourced manufacturing, subcontractors, material movement and vendor bills",
+    defaultEnabled: true,
+  },
 } as const;
 
 /** Union of module ids, e.g. "reports" | "customers" | … | "visitors". */

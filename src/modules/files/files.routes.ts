@@ -57,6 +57,7 @@ const PURPOSE_MODULE: Partial<Record<Purpose, ModuleKey>> = {
   attendance_photo: "attendance",
   attendance_correction: "attendance",
   visitor_registration: "visitors",
+  job_work_document: "job_work",
 };
 
 /**
@@ -85,8 +86,12 @@ const upload = multer({
   },
   fileFilter: (_req, file, cb) => {
     const imageMimeType = resolveImageMimeType(file.mimetype, file.originalname);
+    const extension = file.originalname.toLowerCase().split(".").pop();
     if (imageMimeType) {
       file.mimetype = imageMimeType;
+      cb(null, true);
+    } else if ((file.mimetype || "").toLowerCase() === "application/pdf" || extension === "pdf") {
+      file.mimetype = "application/pdf";
       cb(null, true);
     } else {
       cb(
@@ -149,6 +154,9 @@ export function createFilesRouter(config: AuthConfig) {
         throw new AppError("VALIDATION_ERROR", "A file is required", 400);
       }
       const parsed = uploadParamsSchema.parse(req.body);
+      if (req.file.mimetype === "application/pdf" && parsed.purpose !== "job_work_document") {
+        throw new AppError("VALIDATION_ERROR", "Only image files are accepted; PDF and other documents are not supported", 400);
+      }
       await assertPurposeModule(req, parsed.purpose);
       const result = await saveUploadedFile(
         req.auth!,

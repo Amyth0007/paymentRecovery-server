@@ -40,6 +40,7 @@ import {
   recordPayrollPayment,
   submitPayrollRun,
 } from "../modules/workforce/workforce.service.js";
+import { seedJobWork } from "./job-work-demo-data.js";
 
 // =====================================================================
 // Configuration
@@ -5247,6 +5248,12 @@ await applyStatuses(2);
   console.log(
     `  Payroll ${monthLabel(M0_START)}: draft preview (${run.employees.length} employees)`,
   );
+}
+
+// ---------- 22. job work (vendors, orders, dispatches, receipts, QC, bills) ----------
+{
+  const jobWork = await seedJobWork(actor, meta);
+  console.log(`  Job work: ${jobWork.orders} orders, ${jobWork.dispatches} dispatches, ${jobWork.bills} bills`);
 }
 
 // ---------- summary ----------

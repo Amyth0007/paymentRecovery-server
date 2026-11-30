@@ -78,6 +78,13 @@
       "when": 1795771652659,
       "tag": "0010_team_action_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795772652659,
+      "tag": "0011_job_work",
+      "breakpoints": true
     }
   ]
 }
